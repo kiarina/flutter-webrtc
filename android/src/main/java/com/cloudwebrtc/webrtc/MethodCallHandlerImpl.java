@@ -130,6 +130,13 @@ public class MethodCallHandlerImpl implements MethodCallHandler, StateProvider {
 
   private JavaAudioDeviceModule audioDeviceModule;
 
+  // Set by the "externalAudioInputOnly" initialize option: the factory's audio
+  // device module takes its input from this source, never from a microphone.
+  private FlutterExternalMedia externalMedia;
+  private boolean externalAudioInputOnly = false;
+
+  private FlutterRemoteAudioTaps remoteAudioTaps;
+
   // JavaAudioDeviceModule has no mute getter, so mirror the last value set
   // via the "setMicrophoneMuted" method call.
   private boolean microphoneMuted = false;
@@ -192,6 +199,16 @@ public class MethodCallHandlerImpl implements MethodCallHandler, StateProvider {
   }
 
   void dispose() {
+    if (remoteAudioTaps != null) {
+      remoteAudioTaps.close();
+    }
+    if (externalMedia != null) {
+      try {
+        externalMedia.dispose();
+      } catch (Exception e) {
+        Log.w(TAG, "dispose(): error disposing external media", e);
+      }
+    }
     for (int i = 0; i < renders.size(); i++) {
       FlutterRTCVideoRenderer renderer = renders.valueAt(i);
       if (renderer != null) {
@@ -368,9 +385,22 @@ public class MethodCallHandlerImpl implements MethodCallHandler, StateProvider {
       audioDeviceModuleBuilder.setAudioAttributes(audioAttributes);
     }
 
+    if (externalAudioInputOnly) {
+      externalMedia = new FlutterExternalMedia(this);
+      audioDeviceModuleBuilder.setInputSampleRate(48000)
+              .setUseStereoInput(false)
+              .setUseHardwareAcousticEchoCanceler(false)
+              .setUseHardwareNoiseSuppressor(false)
+              .setAudioBufferCallback(externalMedia);
+    }
+
     audioDeviceModule = audioDeviceModuleBuilder.createAudioDeviceModule();
 
-    if(!bypassVoiceProcessing) {
+    if (externalAudioInputOnly) {
+      audioDeviceModule.setAudioRecordEnabled(false);
+    }
+
+    if(!bypassVoiceProcessing && !externalAudioInputOnly) {
        if(JavaAudioDeviceModule.isBuiltInNoiseSuppressorSupported()) {
          audioDeviceModule.setNoiseSuppressorEnabled(true);
        }
@@ -414,6 +444,21 @@ public class MethodCallHandlerImpl implements MethodCallHandler, StateProvider {
   public void onMethodCall(MethodCall call, @NonNull Result notSafeResult) {
 
     final AnyThreadResult result = new AnyThreadResult(notSafeResult);
+    if (call.method.startsWith("remoteAudioTap")) {
+      if (remoteAudioTaps == null) {
+        remoteAudioTaps = new FlutterRemoteAudioTaps(this, messenger);
+      }
+      remoteAudioTaps.handle(call, result);
+      return;
+    }
+    if (call.method.startsWith("externalMedia")) {
+      if (externalMedia == null) {
+        result.error("external_input_required", "Initialize externalAudioInputOnly before creating the factory", null);
+        return;
+      }
+      externalMedia.handle(call, result);
+      return;
+    }
     switch (call.method) {
       case "initialize": {
         int networkIgnoreMask = Options.ADAPTER_TYPE_UNKNOWN;
@@ -472,6 +517,9 @@ public class MethodCallHandlerImpl implements MethodCallHandler, StateProvider {
             androidAudioConfiguration = constraintsMap.getMap("androidAudioConfiguration");
         }
         boolean enableBypassVoiceProcessing = false;
+        if (mFactory == null && options.get("externalAudioInputOnly") != null) {
+          externalAudioInputOnly = (boolean) options.get("externalAudioInputOnly");
+        }
         if(options.get("bypassVoiceProcessing") != null) {
           enableBypassVoiceProcessing = (boolean)options.get("bypassVoiceProcessing");
         }

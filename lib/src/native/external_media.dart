@@ -25,9 +25,12 @@ class RTCExternalMediaSource {
       bool video = true,
       bool audioProcessing = false}) async {
     if (!audio && !video) throw ArgumentError('At least one track is required');
-    if (!Platform.isWindows && !Platform.isMacOS && !Platform.isIOS) {
+    if (!Platform.isWindows &&
+        !Platform.isMacOS &&
+        !Platform.isIOS &&
+        !Platform.isAndroid) {
       throw UnsupportedError(
-          'External media is implemented for Windows/macOS/iOS');
+          'External media is implemented for Windows/macOS/iOS/Android');
     }
     await WebRTC.initialize(options: {'externalAudioInputOnly': true});
     final result = await WebRTC.invokeMethod<Map<dynamic, dynamic>, dynamic>(

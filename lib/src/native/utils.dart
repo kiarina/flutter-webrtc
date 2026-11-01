@@ -116,9 +116,10 @@ class WebRTC {
     if (requested == true &&
         !Platform.isWindows &&
         !Platform.isMacOS &&
-        !Platform.isIOS) {
+        !Platform.isIOS &&
+        !Platform.isAndroid) {
       throw UnsupportedError(
-          'externalAudioInputOnly is supported on Windows/macOS/iOS only');
+          'externalAudioInputOnly is supported on Windows/macOS/iOS/Android only');
     }
     _externalAudioInputOnly = requested == true;
     final pending = _channel.invokeMethod<void>('initialize', <String, dynamic>{

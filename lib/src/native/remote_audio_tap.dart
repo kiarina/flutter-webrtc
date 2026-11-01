@@ -24,7 +24,7 @@ class RTCRemoteAudioPcm {
 /// With [silenceNativePlayout] the track's playout volume is set to 0: the SDK
 /// keeps decoding and pulling the track (the tap keeps receiving), but nothing
 /// of it reaches the native speaker. The previous volume is restored on
-/// [detach]. Only Windows and macOS are implemented.
+/// [detach]. Windows, macOS, iOS and Android.
 ///
 /// The native sink runs on a real-time audio thread. It only appends to a
 /// bounded buffer without waiting for locks; a separate thread delivers the
@@ -57,9 +57,12 @@ class RTCRemoteAudioTap {
     if (track.kind != 'audio') {
       throw ArgumentError('Expected an audio track');
     }
-    if (!Platform.isWindows && !Platform.isMacOS && !Platform.isIOS) {
+    if (!Platform.isWindows &&
+        !Platform.isMacOS &&
+        !Platform.isIOS &&
+        !Platform.isAndroid) {
       throw UnsupportedError(
-          'Remote audio taps are implemented for Windows/macOS/iOS');
+          'Remote audio taps are implemented for Windows/macOS/iOS/Android');
     }
     final result = await WebRTC.invokeMethod<Map<dynamic, dynamic>, dynamic>(
         'remoteAudioTapAttach', <String, dynamic>{
