@@ -1,5 +1,4 @@
 #import "FlutterExternalMedia.h"
-#if TARGET_OS_OSX
 #import "FlutterWebRTCPlugin.h"
 #import "LocalAudioTrack.h"
 #import "LocalVideoTrack.h"
@@ -171,4 +170,3 @@
  result(FlutterMethodNotImplemented);
 }
 @end
-#endif

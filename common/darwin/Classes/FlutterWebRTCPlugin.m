@@ -122,9 +122,7 @@ void postEvent(FlutterEventSink _Nullable sink, id _Nullable event) {
   AVAudioSessionPort _preferredInput;
   AudioManager* _audioManager;
   BOOL _externalAudioInputOnly;
-#if TARGET_OS_OSX
   FlutterExternalMedia* _externalMedia;
-#endif
   FlutterRemoteAudioTaps* _remoteAudioTaps;
 #if TARGET_OS_IPHONE || TARGET_OS_OSX
   FlutterRTCVideoPlatformViewFactory *_platformViewFactory;
@@ -350,9 +348,7 @@ static void FlutterWebRTCApplyFieldTrials(void) {
     peerConnection.eventSink = nil;
   }
   _eventSink = nil;
-#if TARGET_OS_OSX
   [_externalMedia close];_externalMedia=nil;
-#endif
 
   @synchronized([FlutterWebRTCPlugin class]) {
     [instancesByMessenger removeObjectForKey:_messenger];
@@ -474,15 +470,12 @@ static void FlutterWebRTCApplyFieldTrials(void) {
         audioDeviceModuleType = RTCAudioDeviceModuleTypePlatformDefault;
 #endif
         _externalAudioInputOnly = externalAudioInputOnly;
-#if TARGET_OS_OSX
         if (externalAudioInputOnly) {
           _externalMedia = [[FlutterExternalMedia alloc] initWithPlugin:self messenger:_messenger];
           _peerConnectionFactory = [[RTCPeerConnectionFactory alloc]
               initWithEncoderFactory:simulcastFactory decoderFactory:decoderFactory
               audioDevice:_externalMedia.audioDevice];
-        } else
-#endif
-        {
+        } else {
         _peerConnectionFactory =
             [[RTCPeerConnectionFactory alloc] initWithAudioDeviceModuleType:audioDeviceModuleType
                                                       bypassVoiceProcessing:bypassVoiceProcessing
@@ -601,22 +594,17 @@ static void FlutterWebRTCApplyFieldTrials(void) {
     if (_peerConnectionFactory && policy && externalOnly != _externalAudioInputOnly) {
       result([FlutterError errorWithCode:@"factory_policy_immutable" message:@"Set externalAudioInputOnly before initialization" details:nil]);return;
     }
-#if !TARGET_OS_OSX
-    if (externalOnly) { result([FlutterError errorWithCode:@"external_input_unsupported" message:@"External input policy is not implemented on this platform" details:nil]);return; }
-#endif
     [self initialize:networkIgnoreMask bypassVoiceProcessing:enableBypassVoiceProcessing
                      severity:severity
                      enableWARP:enableWARP
                      zeroPlayoutDelay:zeroPlayoutDelay
                      externalAudioInputOnly:externalOnly];
     result(@"");
-#if TARGET_OS_OSX
   } else if ([call.method hasPrefix:@"externalMedia"]) {
     if (!_externalAudioInputOnly || !_externalMedia) { result([FlutterError errorWithCode:@"external_input_required" message:@"Initialize externalAudioInputOnly before creating the factory" details:nil]);return; }
     [_externalMedia handleCall:call result:result];
   } else if (_externalAudioInputOnly && [call.method isEqualToString:@"selectAudioOutput"]) {
-    result([FlutterError errorWithCode:@"external_output_route" message:@"Custom output follows the macOS system default output" details:nil]);
-#endif
+    result([FlutterError errorWithCode:@"external_output_route" message:@"Custom output follows the system default output" details:nil]);
   } else if ([@"createPeerConnection" isEqualToString:call.method]) {
     NSDictionary* argsMap = call.arguments;
     NSDictionary* configuration = argsMap[@"configuration"];
@@ -2035,9 +2023,7 @@ static void FlutterWebRTCApplyFieldTrials(void) {
     [peerConnection close];
   }
   [_peerConnections removeAllObjects];
-#if TARGET_OS_OSX
   [_externalMedia close];_externalMedia=nil;
-#endif
   _peerConnectionFactory = nil;
 }
 
@@ -2052,6 +2038,8 @@ static void FlutterWebRTCApplyFieldTrials(void) {
 }
 
 - (void)ensureAudioSession {
+  // The caller owns the session: the custom device opens no microphone.
+  if (_externalAudioInputOnly) return;
 #if TARGET_OS_IPHONE
   if (!self.audioSessionManagementEnabled) {
     return;
@@ -2073,6 +2061,8 @@ static void FlutterWebRTCApplyFieldTrials(void) {
 }
 
 - (void)deactiveRtcAudioSession {
+  // The caller owns the session: the custom device opens no microphone.
+  if (_externalAudioInputOnly) return;
 #if TARGET_OS_IPHONE
   if (!self.audioSessionManagementEnabled) {
     return;

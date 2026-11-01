@@ -25,8 +25,9 @@ class RTCExternalMediaSource {
       bool video = true,
       bool audioProcessing = false}) async {
     if (!audio && !video) throw ArgumentError('At least one track is required');
-    if (!Platform.isWindows && !Platform.isMacOS) {
-      throw UnsupportedError('External media is implemented for Windows/macOS');
+    if (!Platform.isWindows && !Platform.isMacOS && !Platform.isIOS) {
+      throw UnsupportedError(
+          'External media is implemented for Windows/macOS/iOS');
     }
     await WebRTC.initialize(options: {'externalAudioInputOnly': true});
     final result = await WebRTC.invokeMethod<Map<dynamic, dynamic>, dynamic>(
@@ -43,7 +44,7 @@ class RTCExternalMediaSource {
     if (_closed) throw StateError('External source is disposed');
   }
 
-  /// PCM actually supplied to the custom macOS speaker device. Windows callers
+  /// PCM actually supplied to the custom macOS/iOS speaker device. Windows callers
   /// use a selected-endpoint render-loopback adapter; this API is explicit.
   Stream<Map<dynamic, dynamic>> get renderReference {
     _check();

@@ -57,9 +57,9 @@ class RTCRemoteAudioTap {
     if (track.kind != 'audio') {
       throw ArgumentError('Expected an audio track');
     }
-    if (!Platform.isWindows && !Platform.isMacOS) {
+    if (!Platform.isWindows && !Platform.isMacOS && !Platform.isIOS) {
       throw UnsupportedError(
-          'Remote audio taps are implemented for Windows/macOS');
+          'Remote audio taps are implemented for Windows/macOS/iOS');
     }
     final result = await WebRTC.invokeMethod<Map<dynamic, dynamic>, dynamic>(
         'remoteAudioTapAttach', <String, dynamic>{
