@@ -17,7 +17,7 @@
   AVAudioEngine *_engine;
   AVAudioSourceNode *_node;
   id _configObserver;
-  uint64_t _playoutRestarts;
+  uint64_t _playoutRestarts, _playoutRetries, _playoutEpoch;
   int16_t _playout[480];
   NSUInteger _playoutOffset;
   uint64_t _captureBlocks, _underflows, _captureDropped, _captureInactiveDropped, _captureOverflowDropped, _captureFlushed, _capturePeakBytes, _referenceDropped, _referenceSamples;
@@ -26,6 +26,7 @@
 @property(nonatomic) BOOL isInitialized, isRecordingInitialized, isPlayoutInitialized;
 - (void)render:(AVAudioFrameCount)frames stamp:(const AudioTimeStamp*)stamp output:(AudioBufferList*)output;
 - (void)restartPlayout:(AVAudioEngine*)engine;
+- (void)retryPlayout:(uint64_t)epoch attempt:(int)attempt;
 - (void)enqueue:(NSData*)data;
 - (void)clear;
 - (void)setReferenceEnabled:(BOOL)enabled;
@@ -75,8 +76,23 @@
 - (void)removeConfigObserver{if(_configObserver)[NSNotificationCenter.defaultCenter removeObserver:_configObserver];_configObserver=nil;}
 - (void)restartPlayout:(AVAudioEngine*)engine {
  [_control lock];
- if(atomic_load(&_playing) && engine==_engine){[self stopPlayout];++_playoutRestarts;[self startPlayout];}
+ if(atomic_load(&_playing) && engine==_engine){[self stopPlayout];++_playoutRestarts;if(![self startPlayout])[self retryPlayout:_playoutEpoch attempt:1];}
  [_control unlock];
+}
+// The notification can arrive while the new output device has no valid format
+// yet, so the rebuild fails. Try again with a growing delay (about 9s in all)
+// unless playout was stopped or started in the meantime.
+- (void)retryPlayout:(uint64_t)epoch attempt:(int)attempt {
+ if(attempt>8)return;
+ __weak FlutterExternalAudioDevice *weakSelf=self;
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(MIN(.1*(1<<(attempt-1)),2.)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+  FlutterExternalAudioDevice *device=weakSelf;if(!device)return;
+  [device->_control lock];
+  BOOL again=device->_playoutEpoch==epoch && !atomic_load(&device->_playing);
+  if(again){++device->_playoutRetries;again=![device startPlayout];}
+  [device->_control unlock];
+  if(again)[device retryPlayout:epoch attempt:attempt+1];
+ });
 }
 - (void)dealloc{[self removeConfigObserver];}
 - (void)render:(AVAudioFrameCount)frames stamp:(const AudioTimeStamp*)stamp output:(AudioBufferList*)output {
@@ -97,7 +113,7 @@
   for(UInt32 b=0;b<output->mNumberBuffers;++b){float *data=output->mBuffers[b].mData;for(UInt32 c=0;c<output->mBuffers[b].mNumberChannels;++c)data[f*output->mBuffers[b].mNumberChannels+c]=value;}
  }
 }
-- (BOOL)stopPlayout{[_control lock];atomic_store(&_playing,false);[self removeConfigObserver];[_engine stop];_node=nil;_engine=nil;_playoutOffset=480;[_control unlock];return YES;}
+- (BOOL)stopPlayout{[_control lock];++_playoutEpoch;atomic_store(&_playing,false);[self removeConfigObserver];[_engine stop];_node=nil;_engine=nil;_playoutOffset=480;[_control unlock];return YES;}
 - (BOOL)terminateDevice {
  atomic_store(&_stop,true);atomic_store(&_recording,false);[self stopPlayout];
  if(_thread && NSThread.currentThread!=_thread){while(!_thread.isFinished)[NSThread sleepForTimeInterval:.001];}
@@ -115,7 +131,7 @@
  [_lock lock];NSData *data=[_reference copy];uint64_t index=_referenceSamples-data.length/2;[_reference setLength:0];uint64_t dropped=_referenceDropped;[_lock unlock];
  return @{ @"bytes":[FlutterStandardTypedData typedDataWithBytes:data], @"sampleIndex":@(index),@"sampleRate":@48000,@"channels":@1,@"droppedBytes":@(dropped) };
 }
-- (NSDictionary*)stats{[_lock lock];NSDictionary *s=@{@"audioBlocks":@(_captureBlocks),@"captureUnderflows":@(_underflows),@"captureDroppedBytes":@(_captureDropped),@"captureInactiveDroppedBytes":@(_captureInactiveDropped),@"captureOverflowDroppedBytes":@(_captureOverflowDropped),@"captureFlushedBytes":@(_captureFlushed),@"captureQueuedBytes":@(_capture.length),@"capturePeakQueuedBytes":@(_capturePeakBytes),@"captureQueueCapacityBytes":@19200,@"captureRecording":@(atomic_load(&_recording)),@"renderReferenceDroppedBytes":@(_referenceDropped),@"renderSamples":@(_referenceSamples),@"speakerRunning":@(atomic_load(&_playing)),@"speakerRestarts":@(_playoutRestarts)};[_lock unlock];return s;}
+- (NSDictionary*)stats{[_lock lock];NSDictionary *s=@{@"audioBlocks":@(_captureBlocks),@"captureUnderflows":@(_underflows),@"captureDroppedBytes":@(_captureDropped),@"captureInactiveDroppedBytes":@(_captureInactiveDropped),@"captureOverflowDroppedBytes":@(_captureOverflowDropped),@"captureFlushedBytes":@(_captureFlushed),@"captureQueuedBytes":@(_capture.length),@"capturePeakQueuedBytes":@(_capturePeakBytes),@"captureQueueCapacityBytes":@19200,@"captureRecording":@(atomic_load(&_recording)),@"renderReferenceDroppedBytes":@(_referenceDropped),@"renderSamples":@(_referenceSamples),@"speakerRunning":@(atomic_load(&_playing)),@"speakerRestarts":@(_playoutRestarts),@"speakerRestartRetries":@(_playoutRetries)};[_lock unlock];return s;}
 - (void)pump {
  @autoreleasepool {double next=NSProcessInfo.processInfo.systemUptime;
  while(!atomic_load(&_stop)){

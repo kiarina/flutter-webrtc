@@ -29,7 +29,10 @@ default output; the plugin output selector is explicitly unsupported in this mod
 macOS stops an AVAudioEngine when the output device changes and does not restart
 it, so the device observes `AVAudioEngineConfigurationChangeNotification` and
 rebuilds the engine on the new output while playout is active (`speakerRestarts`
-in stats counts this). iOS keeps its previous behavior. This reference does not itself provide echo cancellation. Windows uses native
+in stats counts this). The new output may not be ready when the notification
+arrives (for example while a Bluetooth headset disconnects), so a failed rebuild
+is retried with a growing delay for about nine seconds unless playout is stopped
+or started in the meantime (`speakerRestartRetries`). iOS keeps its previous behavior. This reference does not itself provide echo cancellation. Windows uses native
 SDK playout; obtaining a render reference requires a separate output-loopback
 adapter. Capability flags expose this difference; no synthetic reference is used.
 
