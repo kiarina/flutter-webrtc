@@ -16,6 +16,8 @@
   atomic_bool _stop, _recording, _playing, _referenceEnabled;
   AVAudioEngine *_engine;
   AVAudioSourceNode *_node;
+  id _configObserver;
+  uint64_t _playoutRestarts;
   int16_t _playout[480];
   NSUInteger _playoutOffset;
   uint64_t _captureBlocks, _underflows, _captureDropped, _captureInactiveDropped, _captureOverflowDropped, _captureFlushed, _capturePeakBytes, _referenceDropped, _referenceSamples;
@@ -23,6 +25,7 @@
 @property(nonatomic,strong) id<RTCAudioDeviceDelegate> delegate;
 @property(nonatomic) BOOL isInitialized, isRecordingInitialized, isPlayoutInitialized;
 - (void)render:(AVAudioFrameCount)frames stamp:(const AudioTimeStamp*)stamp output:(AudioBufferList*)output;
+- (void)restartPlayout:(AVAudioEngine*)engine;
 - (void)enqueue:(NSData*)data;
 - (void)clear;
 - (void)setReferenceEnabled:(BOOL)enabled;
@@ -61,8 +64,21 @@
  }];
  [_engine attachNode:_node];[_engine connect:_node to:_engine.mainMixerNode format:format];
  [_engine prepare];NSError *error=nil;BOOL ok=[_engine startAndReturnError:&error];
+#if TARGET_OS_OSX
+ // macOS stops the engine when the output device changes and never restarts
+ // it; rebuild it on the new device while playout is still requested.
+ if(ok){AVAudioEngine *engine=_engine;_configObserver=[NSNotificationCenter.defaultCenter addObserverForName:AVAudioEngineConfigurationChangeNotification object:engine queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){[weakSelf restartPlayout:engine];}];}
+#endif
+ if(!ok){_node=nil;_engine=nil;}
  atomic_store(&_playing,ok);[_control unlock];return ok;
 }
+- (void)removeConfigObserver{if(_configObserver)[NSNotificationCenter.defaultCenter removeObserver:_configObserver];_configObserver=nil;}
+- (void)restartPlayout:(AVAudioEngine*)engine {
+ [_control lock];
+ if(atomic_load(&_playing) && engine==_engine){[self stopPlayout];++_playoutRestarts;[self startPlayout];}
+ [_control unlock];
+}
+- (void)dealloc{[self removeConfigObserver];}
 - (void)render:(AVAudioFrameCount)frames stamp:(const AudioTimeStamp*)stamp output:(AudioBufferList*)output {
  for(AVAudioFrameCount f=0;f<frames;++f){
   if(_playoutOffset==480){
@@ -81,7 +97,7 @@
   for(UInt32 b=0;b<output->mNumberBuffers;++b){float *data=output->mBuffers[b].mData;for(UInt32 c=0;c<output->mBuffers[b].mNumberChannels;++c)data[f*output->mBuffers[b].mNumberChannels+c]=value;}
  }
 }
-- (BOOL)stopPlayout{[_control lock];atomic_store(&_playing,false);[_engine stop];_node=nil;_engine=nil;_playoutOffset=480;[_control unlock];return YES;}
+- (BOOL)stopPlayout{[_control lock];atomic_store(&_playing,false);[self removeConfigObserver];[_engine stop];_node=nil;_engine=nil;_playoutOffset=480;[_control unlock];return YES;}
 - (BOOL)terminateDevice {
  atomic_store(&_stop,true);atomic_store(&_recording,false);[self stopPlayout];
  if(_thread && NSThread.currentThread!=_thread){while(!_thread.isFinished)[NSThread sleepForTimeInterval:.001];}
@@ -99,7 +115,7 @@
  [_lock lock];NSData *data=[_reference copy];uint64_t index=_referenceSamples-data.length/2;[_reference setLength:0];uint64_t dropped=_referenceDropped;[_lock unlock];
  return @{ @"bytes":[FlutterStandardTypedData typedDataWithBytes:data], @"sampleIndex":@(index),@"sampleRate":@48000,@"channels":@1,@"droppedBytes":@(dropped) };
 }
-- (NSDictionary*)stats{[_lock lock];NSDictionary *s=@{@"audioBlocks":@(_captureBlocks),@"captureUnderflows":@(_underflows),@"captureDroppedBytes":@(_captureDropped),@"captureInactiveDroppedBytes":@(_captureInactiveDropped),@"captureOverflowDroppedBytes":@(_captureOverflowDropped),@"captureFlushedBytes":@(_captureFlushed),@"captureQueuedBytes":@(_capture.length),@"capturePeakQueuedBytes":@(_capturePeakBytes),@"captureQueueCapacityBytes":@19200,@"captureRecording":@(atomic_load(&_recording)),@"renderReferenceDroppedBytes":@(_referenceDropped),@"renderSamples":@(_referenceSamples),@"speakerRunning":@(atomic_load(&_playing))};[_lock unlock];return s;}
+- (NSDictionary*)stats{[_lock lock];NSDictionary *s=@{@"audioBlocks":@(_captureBlocks),@"captureUnderflows":@(_underflows),@"captureDroppedBytes":@(_captureDropped),@"captureInactiveDroppedBytes":@(_captureInactiveDropped),@"captureOverflowDroppedBytes":@(_captureOverflowDropped),@"captureFlushedBytes":@(_captureFlushed),@"captureQueuedBytes":@(_capture.length),@"capturePeakQueuedBytes":@(_capturePeakBytes),@"captureQueueCapacityBytes":@19200,@"captureRecording":@(atomic_load(&_recording)),@"renderReferenceDroppedBytes":@(_referenceDropped),@"renderSamples":@(_referenceSamples),@"speakerRunning":@(atomic_load(&_playing)),@"speakerRestarts":@(_playoutRestarts)};[_lock unlock];return s;}
 - (void)pump {
  @autoreleasepool {double next=NSProcessInfo.processInfo.systemUptime;
  while(!atomic_load(&_stop)){

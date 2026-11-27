@@ -26,7 +26,10 @@ transmission; `flush` cannot retract media already submitted to WebRTC or RTP.
 macOS uses an output-only custom audio device (AVAudioEngine) and provides a
 bounded PCM render reference through `renderReference`. It follows the system
 default output; the plugin output selector is explicitly unsupported in this mode.
-This reference does not itself provide echo cancellation. Windows uses native
+macOS stops an AVAudioEngine when the output device changes and does not restart
+it, so the device observes `AVAudioEngineConfigurationChangeNotification` and
+rebuilds the engine on the new output while playout is active (`speakerRestarts`
+in stats counts this). iOS keeps its previous behavior. This reference does not itself provide echo cancellation. Windows uses native
 SDK playout; obtaining a render reference requires a separate output-loopback
 adapter. Capability flags expose this difference; no synthetic reference is used.
 
